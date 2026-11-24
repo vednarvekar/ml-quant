@@ -15,16 +15,16 @@ from dataclasses import dataclass
 class Rates:
     stt_delivery: float = 0.001        # 0.1% both legs
     stt_intraday_sell: float = 0.00025  # 0.025% sell leg only
-    exch_txn: float = 0.0000297        # NSE equity ~0.00297% [verify]
+    exch_txn: float = 0.0000307        # NSE equity 0.00307% (Upstox page, from 1 Mar 2026)
     sebi: float = 0.000001             # Rs 10 per crore
     stamp_delivery_buy: float = 0.00015   # 0.015% buy leg
     stamp_intraday_buy: float = 0.00003   # 0.003% buy leg
     gst: float = 0.18                  # on brokerage + exch txn + SEBI
-    brk_delivery_flat: float = 20.0    # Upstox: Rs 20 or 2.5%, lower [verify]
+    brk_delivery_flat: float = 20.0    # Upstox: Rs 20 per executed order (upstox.com/brokerage-charges, 2026-11)
     brk_delivery_pct: float = 0.025
     brk_intraday_flat: float = 20.0    # Rs 20 or 0.1%, lower [verify]
     brk_intraday_pct: float = 0.001
-    dp_sell_delivery: float = 20.0     # depository charge per sell scrip incl. GST (approx) [verify]
+    dp_sell_delivery: float = 23.6     # DP Rs 20 + 18% GST per scrip per sell day (Upstox page, 2026-11)
     # stock futures (allows multi-day shorts)
     stt_fut_sell: float = 0.0005       # 0.05% sell leg only (from 1 Apr 2026)
     exch_txn_fut: float = 0.0000173    # NSE futures ~0.00173% [verify]

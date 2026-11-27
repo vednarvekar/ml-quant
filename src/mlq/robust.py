@@ -103,6 +103,13 @@ def main(args):
             rs.append(e[1:] / e[:-1] - 1)
         return np.mean(rs, axis=0)
 
+    if "--grid" in args:                      # score every candidate on the average of k = 5/10/15/20 books
+        one = book
+
+        def book(pred, slip=5.0, k=None, R=5):            # noqa: F811
+            return np.mean([one(pred, slip, kk, R) for kk in (5, 10, 15, 20)], axis=0)
+        print("GRID MODE: every number below is the average book over k = 5, 10, 15, 20", flush=True)
+
     R, names = [], list(cands)
     for nm in names:
         x = np.load(cands[nm])

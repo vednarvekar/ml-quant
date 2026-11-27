@@ -190,5 +190,26 @@ def main(seed=0):
     OUT.write_text(json.dumps(kept, indent=1))
 
 
+def save_pred(i: int = 0):
+    """Score every day with kept formula i (universe only) -> data/clean/ml_ga{i}_bf_pred_raw.npy.
+    A fixed formula needs no training, so every day is out-of-sample for the years after 2021."""
+    import os
+    os.environ.setdefault("MLQ_BACKFILL", "1")
+    from mlq import fo_features as ff
+    from mlq.baselines import load_prices
+    from mlq.ml_v2 import build_v2
+    from mlq.swing import make_ctx
+    p, ctx = load_prices(), make_ctx()
+    f, _, _, M = build_v2(ctx, p, ff.build(ctx), use_mto=True)
+    e = json.loads(OUT.read_text())[i]["expr"]
+    v = values(e, {k: np.where(M, x, np.nan) for k, x in f.items()})
+    out = DATA / "clean" / f"ml_ga{i}_bf_pred_raw.npy"
+    np.save(out, np.where(M, v, np.nan))
+    print("saved", out)
+
+
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 0)
+    if len(sys.argv) > 1 and sys.argv[1] == "save":
+        save_pred(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
+    else:
+        main(int(sys.argv[1]) if len(sys.argv) > 1 else 0)

@@ -31,6 +31,7 @@ class PaperConfig:
     max_stale_days: int = 4      # no new orders if data is older than this (calendar days)
     retrain_days: int = 126      # retrain the model at least this often (trading days)
     mode: str = "long"           # "long" = long-only top-k; "ls" = long top-k / short bottom-k
+    model: str = "gbm"           # scorer: "gbm" (live LightGBM) or "mlp" (shadow neural net, docs/23)
 
 
 @dataclass

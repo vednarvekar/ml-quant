@@ -7,7 +7,7 @@ and record them in data/suggest/holdings.csv so the next run knows what you own.
 
 uv run python -m mlq.suggest                       # suggestions from data already on disk
 uv run python -m mlq.suggest --update              # refresh data first (~10-15 min)
-uv run python -m mlq.suggest --budget 1000 --k 1   # budget in Rs, number of stocks to hold
+uv run python -m mlq.suggest --budget 300000 --k 10   # budget in Rs, number of stocks to hold
 uv run python -m mlq.suggest --review              # how past suggestions did (5-day returns)
 
 holdings.csv columns: sym,qty,buy_price,buy_date   (one row per stock you own; delete when sold)
@@ -44,6 +44,34 @@ class Holding:
 
 
 RATES = DEFAULT
+# What a top pick earned over the top-100 median per 5-day trade in backtests, BEFORE fees (noisy).
+EDGE = 0.0045
+
+
+def min_trade_value(edge: float = EDGE) -> float:
+    """Smallest Rs value per stock at which the round-trip fee is below the expected edge."""
+    for v in range(1_000, 2_000_001, 500):
+        if round_trip_fee(v, 1) / v < edge:
+            return float(v)
+    return float("inf")
+
+
+def verdict(budget: float, k: int) -> list[str]:
+    """Plain-language check: is this budget big enough for the fees? (Long-only; see docs/19.)"""
+    per = budget / max(k, 1)
+    fee = round_trip_fee(per, 1) / per if per > 0 else float("inf")
+    need = min_trade_value()
+    lines = [f"  Money per stock: Rs {per:,.0f}. Fees per buy+sell: {fee:.2%}. "
+             f"Expected edge per 5-day trade: about {EDGE:.2%} (before fees)."]
+    if fee >= EDGE:
+        lines.append(f"  VERDICT: fees are bigger than the expected edge -> expect to LOSE money. Fees drop below the "
+                     f"edge from about Rs {need:,.0f} per stock (Rs {need * k:,.0f} for {k} stocks).")
+    else:
+        lines.append("  VERDICT: fees are below the expected edge, but the edge is small and unproven.")
+    if k < 10:
+        lines.append(f"  Holding only {k} stock(s) is close to a coin flip each week; the small edge needs 10+ stocks.")
+    lines.append("  Reminder: in backtests the long-only version did NOT beat a Midcap 100 index fund (docs/19).")
+    return lines
 
 
 def set_rates(brokerage: float | None = None, dp: float | None = None):
@@ -207,7 +235,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--update", action="store_true", help="refresh data before scoring")
     ap.add_argument("--budget", type=float, default=1000.0, help="total money for this strategy (Rs)")
-    ap.add_argument("--k", type=int, default=1, help="number of stocks to hold")
+    ap.add_argument("--k", type=int, default=10, help="number of stocks to hold (10+ recommended)")
     ap.add_argument("--keep", type=int, default=10, help="keep a holding while its rank is within this")
     ap.add_argument("--rebalance", type=int, default=5, help="trading days between decisions")
     ap.add_argument("--review", action="store_true", help="score past suggestions")
@@ -235,6 +263,7 @@ def main():
           f"{meta['trained_through']}). No orders are placed.\n")
     if stale:
         print(f"WARNING: data is {(date.today() - D).days} days old. Run with --update before trading.\n")
+    print("\n".join(verdict(a.budget, a.k)) + "\n")
     for x in res["sell"]:
         print(f"  SELL {x['qty']} x {x['sym']}  ({x['why']})")
     for x in res["hold"]:

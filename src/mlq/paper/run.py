@@ -140,6 +140,8 @@ def report(b, ctx, home, alerts, last_trades):
 ACCOUNTS = [  # name, config. Sized so whole futures lots can actually hold the book (see docs/19)
     ("ls_5cr", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls")),
     ("long_1cr", PaperConfig(capital=10_000_000, k=20, keep=40, mode="long")),
+    # shadow: same book as ls_5cr but scored by the small neural net (docs/23). Forward A/B test only.
+    ("ls_5cr_mlp", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls", model="mlp")),
 ]
 
 
@@ -162,7 +164,12 @@ def run_live(accounts=None):
     booster, meta = signals.load_model(tag)
     i = len(ctx.dates) - 1
     fno = np.array([s in lot for s in ctx.syms])
-    scores = signals.score_day(booster, X[i], M[i], fno, ctx.syms)
+    scores_by = {"gbm": signals.score_day(booster, X[i], M[i], fno, ctx.syms)}
+    if any(c.model == "mlp" for _, c in accounts):
+        mlp, R = signals.mlp_model(X, yd, M, names, cfg0.retrain_days)
+        scores_by["mlp"] = signals.score_day(mlp, R[i], M[i], fno, ctx.syms)
+    from mlq.paper import health
+    health.save_scores(str(D), scores_by)
     expiries = equity_future_expiries()
     out = {}
     for name, cfg in accounts:
@@ -192,11 +199,17 @@ def run_live(accounts=None):
             if s in held_now and np.isfinite(ctx.close[i, j]) and np.isfinite(ctx.close[i - 1, j]):
                 if abs(ctx.close[i, j] / ctx.close[i - 1, j] - 1) > 0.15:
                     alerts.append(f"{s} moved >15% today: check for split/bonus/demerger before trusting P&L")
-        decide(b, ctx, i, scores, alerts, home, blocked)
+        decide(b, ctx, i, scores_by[cfg.model], alerts, home, blocked)
         b.save()
         print(f"\n######## account {name} ({cfg.mode}, Rs {cfg.capital / 1e7:.1f} crore, k={cfg.k}) ########")
         report(b, ctx, home, alerts, [t for t in trades if t["date"] == str(D)])
         out[name] = b
+    try:                                                     # model health never blocks the run
+        txt = health.report(ctx, O)
+        (HOME / "health.md").write_text(txt, encoding="utf-8")
+        print("\n" + txt)
+    except Exception as e:                                   # noqa: BLE001
+        print(f"health report failed: {e}")
     return out
 
 

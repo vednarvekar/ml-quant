@@ -74,6 +74,32 @@ def fit_from(X, yd, M, embargo: int = 5):
     return mdl, last
 
 
+def mlp_model(X, yd, M, names, retrain_days: int):
+    """Shadow scorer (docs/23): small neural net on daily feature ranks. Retrained as often as the live
+    model; pickled next to it. Returns (model, rank-transformed X) for scoring with score_day."""
+    import pickle
+
+    from mlq.models import Model, rank_features
+    R = rank_features(X)
+    T = X.shape[0]
+    fs = sorted(MODEL_DIR.glob("mlp_*.json"))
+    meta = json.loads(fs[-1].read_text()) if fs else None
+    fresh = meta and meta["features"] == names and meta["T_trained"] >= T - retrain_days
+    if fresh:
+        mdl = pickle.loads((MODEL_DIR / f"mlp_{meta['tag']}.pkl").read_bytes())
+    else:
+        last = T - 2 - HOLD - 5
+        m = M[:last + 1] & ~np.isnan(yd[:last + 1])
+        days = np.broadcast_to(np.arange(last + 1)[:, None], m.shape)[m]
+        mdl = Model("mlp").fit(R[:last + 1][m], yd[:last + 1][m], days)
+        tag = f"{T}"
+        MODEL_DIR.mkdir(parents=True, exist_ok=True)
+        (MODEL_DIR / f"mlp_{tag}.pkl").write_bytes(pickle.dumps(mdl))
+        (MODEL_DIR / f"mlp_{tag}.json").write_text(json.dumps({"features": names, "T_trained": T, "tag": tag}))
+        print(f"retrained shadow MLP on {int(m.sum())} rows", flush=True)
+    return mdl, R
+
+
 def save_model(mdl, names, trained_through, tag: str) -> Path:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     f = MODEL_DIR / f"model_{tag}.txt"

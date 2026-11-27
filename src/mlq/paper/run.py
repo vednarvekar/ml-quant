@@ -138,10 +138,11 @@ def report(b, ctx, home, alerts, last_trades):
 
 
 ACCOUNTS = [  # name, config. Sized so whole futures lots can actually hold the book (see docs/19)
-    ("ls_5cr", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls")),
-    ("long_1cr", PaperConfig(capital=10_000_000, k=20, keep=40, mode="long")),
-    # shadow: same book as ls_5cr but scored by the small neural net (docs/23). Forward A/B test only.
-    ("ls_5cr_mlp", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls", model="mlp")),
+    # live scorer: v3. The v3+sector blend looked better at k=10 only and lost at k=5/15/20 since 2022
+    # (docs/25), so it runs as a side account, not live.
+    ("ls_5cr", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls", model="gbm")),
+    ("long_1cr", PaperConfig(capital=10_000_000, k=20, keep=40, mode="long", model="gbm")),
+    ("ls_5cr_blend", PaperConfig(capital=50_000_000, k=10, keep=20, mode="ls", model="blend")),
 ]
 
 
@@ -150,24 +151,10 @@ def run_live(accounts=None):
     p, ctx, O, lot = world()
     D = ctx.dates[-1]
     cfg0 = accounts[0][1]
-    # ---- model (shared by all accounts): retrain if none, old, or the feature list changed
-    X, yd, M, names = signals.features(ctx, p)
-    tag = signals.latest_model_tag()
-    meta = json.loads((signals.MODEL_DIR / f"model_{tag}.json").read_text()) if tag else None
-    age = (len(ctx.dates) - 1 - next(k for k, d in enumerate(ctx.dates) if str(d) >= meta["trained_through"])
-           ) if meta else 10**9
-    if age > cfg0.retrain_days or (meta and meta["features"] != names):
-        mdl, last = signals.fit_from(X, yd, M)
-        tag = str(D)
-        signals.save_model(mdl, names, ctx.dates[last], tag)
-        print(f"retrained model, trained through {ctx.dates[last]}")
-    booster, meta = signals.load_model(tag)
+    # ---- models (shared by all accounts): each retrains if none, old, or its feature list changed
     i = len(ctx.dates) - 1
     fno = np.array([s in lot for s in ctx.syms])
-    scores_by = {"gbm": signals.score_day(booster, X[i], M[i], fno, ctx.syms)}
-    if any(c.model == "mlp" for _, c in accounts):
-        mlp, R = signals.mlp_model(X, yd, M, names, cfg0.retrain_days)
-        scores_by["mlp"] = signals.score_day(mlp, R[i], M[i], fno, ctx.syms)
+    scores_by, meta = signals.live_scores(ctx, p, fno, cfg0.retrain_days)
     from mlq.paper import health
     health.save_scores(str(D), scores_by)
     expiries = equity_future_expiries()
@@ -180,9 +167,8 @@ def run_live(accounts=None):
         stale = (date.today() - D).days > cfg.max_stale_days
         blocked = ("data is stale (latest " + str(D) + ")" if stale else
                    "KILL file present" if ((home / "KILL").exists() or (HOME / "KILL").exists()) else None)
-        if meta["features"] != names:
-            alerts.append("feature list changed since the model was trained: retrain required")
-            blocked = blocked or "feature mismatch"
+        if not scores_by.get(cfg.model):
+            blocked = blocked or f"no scores from model '{cfg.model}'"
         if b.last_date is None:                               # first ever run: decide at latest close
             b.start_date, b.last_date, b.days_since = str(D), str(D), cfg.rebalance_days
             start_i = len(ctx.dates)

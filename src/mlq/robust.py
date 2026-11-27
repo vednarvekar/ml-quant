@@ -79,7 +79,8 @@ def block_bootstrap(a, b, n_rep=2000, block=20, seed=0):
 
 
 def main(args):
-    cands = dict(a.split("=", 1) for a in args)
+    sens = "--sens" in args
+    cands = dict(a.split("=", 1) for a in args if "=" in a)
     ctx = make_ctx()
     T, N = ctx.close.shape
     fo = ff.build(ctx)
@@ -92,11 +93,11 @@ def main(args):
     i22 = next(i for i, d in enumerate(iso) if d >= "2022-01-01") - i0
     sl = slice(i0 - 1, T)
 
-    def book(pred, slip=5.0):
+    def book(pred, slip=5.0, k=10, R=5):
         s = np.where(member & np.isfinite(pred), pred, np.nan)
         rs = []
-        for ph in range(5):
-            W = ls_weights(s, i0 - ph, 5, 10, 20)
+        for ph in range(0, R, max(1, R // 5)):
+            W = ls_weights(s, i0 - ph, R, k, 2 * k)
             e = simulate_futures(ox[sl], cx[sl], W[sl], ctx.dates[sl], lots[sl], capital=50_000_000,
                                  roll_flags=flags[sl], slippage_bps=slip).equity
             rs.append(e[1:] / e[:-1] - 1)
@@ -132,6 +133,17 @@ def main(args):
             r = R[:, names.index(nm)] if slip == 5.0 else book(x[:T], slip)
             row.append(f"{slip:.0f}bp {sharpe(r):.2f}/{sharpe(r[i22:]):.2f}")
         print(f"   {nm:<8} " + "   ".join(row), flush=True)
+    if sens:
+        print("\n4. SETTINGS STRESS (Sharpe 2013-now / 2022+): does the ranking win whatever book we build?")
+        for k, R in ((5, 5), (15, 5), (20, 5), (10, 10)):
+            row = []
+            for nm in names:
+                x = np.load(cands[nm])
+                if x.shape[0] < T:
+                    x = np.vstack([x, np.full((T - x.shape[0], N), np.nan)])
+                r = book(x[:T], k=k, R=R)
+                row.append(f"{nm} {sharpe(r):.2f}/{sharpe(r[i22:]):.2f}")
+            print(f"   k={k:<2} rebalance {R:<2}: " + "   ".join(row), flush=True)
 
 
 if __name__ == "__main__":

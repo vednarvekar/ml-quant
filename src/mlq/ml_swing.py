@@ -94,9 +94,10 @@ def build(ctx, p):
 
 
 def make_model():
+    seed = {"random_state": int(os.environ["MLQ_SEED"])} if os.environ.get("MLQ_SEED") else {}   # controls only
     return LGBMRegressor(n_estimators=300, learning_rate=0.03, num_leaves=15, min_child_samples=500,
                          subsample=0.7, subsample_freq=1, colsample_bytree=0.7, reg_lambda=10.0,
-                         objective="huber", alpha=0.05, verbose=-1, n_jobs=4)
+                         objective="huber", alpha=0.05, verbose=-1, n_jobs=4, **seed)
 
 
 def vix(dates):

@@ -19,7 +19,6 @@ Rules (same as the tested strategy, shorts dropped because delivery cannot short
 """
 import argparse
 import csv
-import json
 import math
 from dataclasses import dataclass, replace
 from datetime import date
@@ -160,19 +159,8 @@ def score_today(update: bool):
     p = load_prices()
     ctx = make_ctx()
     _, _, O = panel(p, "open")
-    X, yd, M, names = signals.features(ctx, p)
-    tag = signals.latest_model_tag()
-    meta = json.loads((signals.MODEL_DIR / f"model_{tag}.json").read_text()) if tag else None
-    age = (len(ctx.dates) - 1 - next((k for k, d in enumerate(ctx.dates) if str(d) >= meta["trained_through"]),
-                                     len(ctx.dates) - 1)) if meta else 10**9
-    if age > 126 or (meta and meta["features"] != names):
-        print("retraining model (none, older than 126 trading days, or features changed) ...", flush=True)
-        mdl, last = signals.fit_from(X, yd, M)
-        tag = str(ctx.dates[-1])
-        signals.save_model(mdl, names, ctx.dates[last], tag)
-    booster, meta = signals.load_model(tag)
-    i = len(ctx.dates) - 1
-    sc = signals.score_day(booster, X[i], M[i], np.ones(len(ctx.syms), bool), ctx.syms)
+    scores_by, meta = signals.live_scores(ctx, p, np.ones(len(ctx.syms), bool))
+    sc = scores_by["gbm"]                           # same live scorer as the paper accounts (v3, docs/25)
     ranked = [s for s, v in sorted(sc.items(), key=lambda kv: -kv[1]) if np.isfinite(v)]
     return ctx, O, ranked, sc, meta
 

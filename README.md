@@ -2,7 +2,7 @@
 
 Research platform for systematic trading of Indian equities (NSE) with small ML models, built around the Upstox API. Python for research now, Rust execution engine later.
 
-**Status:** research + manual trading from evening suggestions (`mlq.suggest`, places no orders). Daily paper trading runs again (task `mlq-paper-daily`, weekdays 19:30): live LightGBM accounts plus a shadow neural-net account (`ls_5cr_mlp`) as a forward A/B test; `data/paper/health.md` grades every model's ranking on new days. Upgrade attempts and the pass/fail gate: docs 21-23. Nothing here is a proven money-maker yet. Honest numbers: [docs/19-audit-response.md](docs/19-audit-response.md), [docs/20-holdout-2013-2021.md](docs/20-holdout-2013-2021.md).
+**Status:** research + manual trading from evening suggestions (`mlq.suggest`, places no orders). Daily paper trading runs again (task `mlq-paper-daily`, weekdays 19:30): live LightGBM v3 accounts plus a side account with the v3+sector blend (`ls_5cr_blend`, docs 24-25); `data/paper/health.md` grades every model's ranking on new days. Upgrade attempts and the pass/fail gate: docs 21-23. Nothing here is a proven money-maker yet. Honest numbers: [docs/19-audit-response.md](docs/19-audit-response.md), [docs/20-holdout-2013-2021.md](docs/20-holdout-2013-2021.md).
 
 ## Layout
 - `docs/` - plan and findings. Start with [docs/README.md](docs/README.md).

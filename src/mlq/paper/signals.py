@@ -51,15 +51,62 @@ def weights_for(names: list) -> dict:
     return {s: 1.0 / len(names) for s in names} if names else {}
 
 
-def features(ctx, p):
-    """Model v3 feature cube X (T,N,F) (21 daily + beta/size regime + futures OI/basis + delivery %),
-    raw label, and the top-100 point-in-time universe mask M."""
+SEC_FEATS = ("ret5_sec", "ret20_sec", "sec_mom20", "ret60_sec", "vol20_sec")   # v5 = v3 + these
+
+
+def features(ctx, p, use_sec: bool = False):
+    """Feature cube X (T,N,F): v3 (21 daily + beta/size regime + futures OI/basis + delivery %), plus the
+    sector-relative features when use_sec (v5). Also the raw label and the top-100 universe mask M."""
     from mlq import fo_features as ff
     from mlq.ml_v2 import build_v2
     fo = ff.build(ctx)
-    f, y_raw, _, M = build_v2(ctx, p, fo, use_mto=True)
+    f, y_raw, _, M = build_v2(ctx, p, fo, use_mto=True, use_sec=use_sec)
     names = list(f)
     return np.stack([f[k] for k in names], axis=-1), y_raw, M, names
+
+
+def get_model(X, yd, M, names, dates, retrain_days: int, prefix: str = "model"):
+    """Load the newest saved model of this kind; retrain if none, older than retrain_days, or features changed."""
+    tag = latest_model_tag(prefix)
+    meta = json.loads((MODEL_DIR / f"{prefix}_{tag}.json").read_text()) if tag else None
+    age = (len(dates) - 1 - next((k for k, d in enumerate(dates) if str(d) >= meta["trained_through"]),
+                                 len(dates) - 1)) if meta else 10**9
+    if age > retrain_days or meta["features"] != names:
+        mdl, last = fit_from(X, yd, M)
+        tag = str(dates[-1])
+        save_model(mdl, names, dates[last], tag, prefix)
+        print(f"retrained {prefix}, trained through {dates[last]}", flush=True)
+    return load_model(tag, prefix)
+
+
+def rank_avg(*scores: dict) -> dict:
+    """Average of each model's rank (0..1) over the names every model scored (docs/24 blend)."""
+    common = [s for s in scores[0] if all(s in sc and np.isfinite(sc[s]) for sc in scores)]
+    if len(common) < 2:
+        return {}
+    out = np.zeros(len(common))
+    for sc in scores:
+        v = np.array([sc[s] for s in common])
+        out += np.argsort(np.argsort(v)) / (len(common) - 1)
+    return dict(zip(common, (out / len(scores)).tolist()))
+
+
+def live_scores(ctx, p, fno: np.ndarray, retrain_days: int = 126):
+    """Latest-day scores of every live model: {'gbm': v3, 'v5': v3+sector, 'blend': rank average of both}
+    plus the v3 model's meta. Like the backtest, the blend ranks across the whole universe first and is
+    restricted to tradable (fno) names afterwards."""
+    X, yd, M, names = features(ctx, p, use_sec=True)
+    keep = [j for j, n in enumerate(names) if n not in SEC_FEATS]
+    names3, X3 = [names[j] for j in keep], X[..., keep]
+    b3, meta3 = get_model(X3, yd, M, names3, ctx.dates, retrain_days, "model")
+    b5, _ = get_model(X, yd, M, names, ctx.dates, retrain_days, "v5model")
+    i, every = len(ctx.dates) - 1, np.ones(len(ctx.syms), bool)
+    s3 = score_day(b3, X3[i], M[i], every, ctx.syms)
+    s5 = score_day(b5, X[i], M[i], every, ctx.syms)
+    blend = rank_avg(s3, s5)
+    ok = {s for s, f in zip(ctx.syms, fno) if f}
+    return {k: {s: v for s, v in sc.items() if s in ok} for k, sc in
+            (("gbm", s3), ("v5", s5), ("blend", blend))}, meta3
 
 
 def fit_from(X, yd, M, embargo: int = 5):
@@ -74,50 +121,24 @@ def fit_from(X, yd, M, embargo: int = 5):
     return mdl, last
 
 
-def mlp_model(X, yd, M, names, retrain_days: int):
-    """Shadow scorer (docs/23): small neural net on daily feature ranks. Retrained as often as the live
-    model; pickled next to it. Returns (model, rank-transformed X) for scoring with score_day."""
-    import pickle
-
-    from mlq.models import Model, rank_features
-    R = rank_features(X)
-    T = X.shape[0]
-    fs = sorted(MODEL_DIR.glob("mlp_*.json"))
-    meta = json.loads(fs[-1].read_text()) if fs else None
-    fresh = meta and meta["features"] == names and meta["T_trained"] >= T - retrain_days
-    if fresh:
-        mdl = pickle.loads((MODEL_DIR / f"mlp_{meta['tag']}.pkl").read_bytes())
-    else:
-        last = T - 2 - HOLD - 5
-        m = M[:last + 1] & ~np.isnan(yd[:last + 1])
-        days = np.broadcast_to(np.arange(last + 1)[:, None], m.shape)[m]
-        mdl = Model("mlp").fit(R[:last + 1][m], yd[:last + 1][m], days)
-        tag = f"{T}"
-        MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        (MODEL_DIR / f"mlp_{tag}.pkl").write_bytes(pickle.dumps(mdl))
-        (MODEL_DIR / f"mlp_{tag}.json").write_text(json.dumps({"features": names, "T_trained": T, "tag": tag}))
-        print(f"retrained shadow MLP on {int(m.sum())} rows", flush=True)
-    return mdl, R
-
-
-def save_model(mdl, names, trained_through, tag: str) -> Path:
+def save_model(mdl, names, trained_through, tag: str, prefix: str = "model") -> Path:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    f = MODEL_DIR / f"model_{tag}.txt"
+    f = MODEL_DIR / f"{prefix}_{tag}.txt"
     mdl.booster_.save_model(str(f))
-    (MODEL_DIR / f"model_{tag}.json").write_text(
+    (MODEL_DIR / f"{prefix}_{tag}.json").write_text(
         json.dumps({"features": names, "trained_through": str(trained_through), "hold": HOLD}))
     return f
 
 
-def load_model(tag: str):
-    f = MODEL_DIR / f"model_{tag}.txt"
-    meta = json.loads((MODEL_DIR / f"model_{tag}.json").read_text())
+def load_model(tag: str, prefix: str = "model"):
+    f = MODEL_DIR / f"{prefix}_{tag}.txt"
+    meta = json.loads((MODEL_DIR / f"{prefix}_{tag}.json").read_text())
     return Booster(model_file=str(f)), meta
 
 
-def latest_model_tag() -> str | None:
-    fs = sorted(MODEL_DIR.glob("model_*.json"))
-    return fs[-1].stem.replace("model_", "") if fs else None
+def latest_model_tag(prefix: str = "model") -> str | None:
+    fs = sorted(MODEL_DIR.glob(f"{prefix}_*.json"))
+    return fs[-1].stem[len(prefix) + 1:] if fs else None
 
 
 def score_day(booster, X_t: np.ndarray, M_t: np.ndarray, fno: np.ndarray, syms: list) -> dict:

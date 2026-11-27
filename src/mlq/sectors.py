@@ -9,6 +9,8 @@ correlation >= MIN_CORR, else -1 (unknown).
 
 uv run python -m mlq.sectors        # download lists + coverage report
 """
+import os
+
 import httpx
 import numpy as np
 import polars as pl
@@ -47,6 +49,10 @@ def sector_matrix(ctx) -> tuple[np.ndarray, list]:
     ind = known_industry()
     names = sorted(set(ind.values()))
     sid = np.array([names.index(ind[s]) if s in ind else -1 for s in ctx.syms])
+    placebo = os.environ.get("MLQ_SECTOR_PLACEBO")            # control test: shuffle which stock is in
+    if placebo:                                               # which sector (same sector sizes)
+        known = np.where(sid >= 0)[0]
+        sid[known] = np.random.default_rng(int(placebo)).permutation(sid[known])
     S = np.repeat(sid[None, :], T, axis=0)
     r = C[1:] / C[:-1] - 1
     r = np.vstack([np.full((1, N), np.nan), r])

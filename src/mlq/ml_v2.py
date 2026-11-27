@@ -11,6 +11,7 @@ Changes vs ml_swing:
 
 uv run python -m mlq.ml_v2            # trains both label types, saves ml_v2_pred_{raw,resid}.npy
 """
+import os
 import sys
 
 import numpy as np
@@ -129,7 +130,7 @@ def main():
     from mlq.backfill import enabled
     kind = next((a.split("=")[1] for a in sys.argv if a.startswith("model=")), "gbm")   # gbm | rank | mlp
     prefix = (f"ml_{ver}" + ("" if kind == "gbm" else f"_{kind}") + ("" if HOLD == 5 else f"_h{HOLD}")
-              + ("_bf" if enabled() else ""))
+              + ("_bf" if enabled() else "") + os.environ.get("MLQ_TAG", ""))   # MLQ_TAG: control runs
     f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4", "v5"), use_ev=ver == "v4",
                                  use_sec=ver == "v5")
     names = list(f)

@@ -30,3 +30,4 @@ Status: DRAFT v0.2 (2026-11-09) - facts verified, user decisions recorded in doc
 | 21 | [Results-day features](21-results-day-features.md) | Model v4 (post-results drift from volume spikes): failed the gate |
 | 22 | [Sector features](22-sector-features.md) | Model v5 (sector-relative) and v3+v5 blend: small gains, not proven |
 | 23 | [Model types](23-model-types.md) | LambdaRank, small MLP, 4-model blend vs LightGBM: LightGBM stays |
+| 24 | [Robustness lab](24-robustness-lab.md) | Bootstrap, overfitting (PBO), cost stress: v3+v5 blend best; costs are the main risk |

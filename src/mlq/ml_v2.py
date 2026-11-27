@@ -52,7 +52,7 @@ def rolling_beta(r, rm, n=60):
     return out
 
 
-def build_v2(ctx, p, fo, use_mto=False, use_ev=False, use_sec=False):
+def build_v2(ctx, p, fo, use_mto=False, use_ev=False, use_sec=False, use_macro=False):
     ms.UNI = UNI
     f, yd_raw, M, O = ms.build(ctx, p)
     T, N = ctx.close.shape
@@ -94,6 +94,9 @@ def build_v2(ctx, p, fo, use_mto=False, use_ev=False, use_sec=False):
             if k == "ret20":
                 f["sec_mom20"] = smean - (n50_c / ms.shift(n50_c[:, None], 20)[:, 0] - 1)[:, None]
         f["vol20_sec"], _ = sectors.sector_rel(f["vol20"], S, M)
+    if use_macro:                                          # global markets + FII positioning (v6)
+        from mlq import macro_features
+        f.update(macro_features.build(ctx, beta))
     # labels: raw (already demeaned) and market-neutral residual
     y_raw = ms.shift(O, -(HOLD + 1)) / ms.shift(O, -1) - 1
     yn = ms.shift(n50_o[:, None], -(HOLD + 1))[:, 0] / ms.shift(n50_o[:, None], -1)[:, 0] - 1
@@ -131,8 +134,8 @@ def main():
     kind = next((a.split("=")[1] for a in sys.argv if a.startswith("model=")), "gbm")   # gbm | rank | mlp
     prefix = (f"ml_{ver}" + ("" if kind == "gbm" else f"_{kind}") + ("" if HOLD == 5 else f"_h{HOLD}")
               + ("_bf" if enabled() else "") + os.environ.get("MLQ_TAG", ""))   # MLQ_TAG: control runs
-    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4", "v5"), use_ev=ver == "v4",
-                                 use_sec=ver == "v5")
+    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4", "v5", "v6"), use_ev=ver == "v4",
+                                 use_sec=ver == "v5", use_macro=ver == "v6")
     names = list(f)
     X = np.stack([f[k] for k in names], axis=-1)
     T, N = ctx.close.shape

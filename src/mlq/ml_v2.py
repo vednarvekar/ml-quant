@@ -101,14 +101,17 @@ def build_v2(ctx, p, fo, use_mto=False, use_ev=False, use_sec=False):
     return f, yd_raw, resid - med[:, None], M
 
 
-def train_wf(X, y, M, T, tag, prefix="ml_v2"):
+def train_wf(X, y, M, T, tag, prefix="ml_v2", kind="gbm"):
+    from mlq.models import Model, rank_features
+    if kind == "mlp":
+        X = rank_features(X)
     pred = np.full((T, X.shape[1]), np.nan)
+    days = np.broadcast_to(np.arange(T)[:, None], M.shape)
     for tr, te in purged_walk_forward(T, test_len=126, h=HOLD + 1, embargo=5, min_train=1500):
         m = M[tr] & ~np.isnan(y[tr])
-        Xtr, ytr = X[tr][m], y[tr][m]
+        Xtr, ytr, dtr = X[tr][m], y[tr][m], days[tr][m]
         ok = ~np.isnan(Xtr).all(axis=1)
-        mdl = ms.make_model()
-        mdl.fit(Xtr[ok], ytr[ok])
+        mdl = Model(kind).fit(Xtr[ok], ytr[ok], dtr[ok])
         sel = M[te]
         P = np.full((len(te), X.shape[1]), np.nan)
         P[sel] = mdl.predict(X[te][sel])
@@ -124,7 +127,9 @@ def main():
     ver = sys.argv[1] if len(sys.argv) > 1 else "v2"   # v2 | v3 (+delivery) | v4 (+results day) | v5 (v3 + sector)
     labels = ("raw", "resid") if "resid" in sys.argv else ("raw",)
     from mlq.backfill import enabled
-    prefix = f"ml_{ver}" + ("" if HOLD == 5 else f"_h{HOLD}") + ("_bf" if enabled() else "")
+    kind = next((a.split("=")[1] for a in sys.argv if a.startswith("model=")), "gbm")   # gbm | rank | mlp
+    prefix = (f"ml_{ver}" + ("" if kind == "gbm" else f"_{kind}") + ("" if HOLD == 5 else f"_h{HOLD}")
+              + ("_bf" if enabled() else ""))
     f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4", "v5"), use_ev=ver == "v4",
                                  use_sec=ver == "v5")
     names = list(f)
@@ -133,9 +138,10 @@ def main():
     print("features:", len(names), names[-10:], flush=True)
     first_ic_date = "2022-01-03"
     for tag, y in [(t, y) for t, y in (("raw", y_raw), ("resid", y_res)) if t in labels]:
-        pred, mdl = train_wf(X, y, M, T, tag, prefix)
-        imp = dict(zip(names, mdl.feature_importances_))
-        print(f"[{tag}] top features:", sorted(imp, key=imp.get, reverse=True)[:8], flush=True)
+        pred, mdl = train_wf(X, y, M, T, tag, prefix, kind)
+        if hasattr(mdl.m, "feature_importances_"):
+            imp = dict(zip(names, mdl.m.feature_importances_))
+            print(f"[{tag}] top features:", sorted(imp, key=imp.get, reverse=True)[:8], flush=True)
         reb = [t for t in ms.week_end_idx(ctx.dates) if not np.all(np.isnan(pred[t]))]
         for lab_name, yy in (("raw-label", y_raw), ("resid-label", y_res)):
             ics = []

@@ -51,7 +51,7 @@ def rolling_beta(r, rm, n=60):
     return out
 
 
-def build_v2(ctx, p, fo, use_mto=False):
+def build_v2(ctx, p, fo, use_mto=False, use_ev=False):
     ms.UNI = UNI
     f, yd_raw, M, O = ms.build(ctx, p)
     T, N = ctx.close.shape
@@ -81,6 +81,10 @@ def build_v2(ctx, p, fo, use_mto=False):
         f["deliv_rel20"] = dp / ms.roll_mean(ms.shift(dp, 1), 20)
         f["deliv_chg5"] = dp - ms.shift(dp, 5)
         f["deliv_x_ret1"] = dp * np.sign(f["ret1"])
+    if use_ev:                                             # results-day features (v4)
+        from mlq import events
+        f.update(events.build(ctx, p))
+        f["ev_z_rk"] = ms.rank_pct(f["ev_z"], M)
     # labels: raw (already demeaned) and market-neutral residual
     y_raw = ms.shift(O, -(HOLD + 1)) / ms.shift(O, -1) - 1
     yn = ms.shift(n50_o[:, None], -(HOLD + 1))[:, 0] / ms.shift(n50_o[:, None], -1)[:, 0] - 1
@@ -109,16 +113,17 @@ def main():
     p = load_prices()
     ctx = make_ctx()
     fo = ff.build(ctx)
-    v3 = len(sys.argv) > 1 and sys.argv[1] == "v3"
+    ver = sys.argv[1] if len(sys.argv) > 1 else "v2"          # v2 | v3 (+delivery) | v4 (+results day)
+    labels = ("raw", "resid") if "resid" in sys.argv else ("raw",)
     from mlq.backfill import enabled
-    prefix = ("ml_v3" if v3 else "ml_v2") + ("" if HOLD == 5 else f"_h{HOLD}") + ("_bf" if enabled() else "")
-    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=v3)
+    prefix = f"ml_{ver}" + ("" if HOLD == 5 else f"_h{HOLD}") + ("_bf" if enabled() else "")
+    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4"), use_ev=ver == "v4")
     names = list(f)
     X = np.stack([f[k] for k in names], axis=-1)
     T, N = ctx.close.shape
     print("features:", len(names), names[-10:], flush=True)
     first_ic_date = "2022-01-03"
-    for tag, y in (("raw", y_raw), ("resid", y_res)):
+    for tag, y in [(t, y) for t, y in (("raw", y_raw), ("resid", y_res)) if t in labels]:
         pred, mdl = train_wf(X, y, M, T, tag, prefix)
         imp = dict(zip(names, mdl.feature_importances_))
         print(f"[{tag}] top features:", sorted(imp, key=imp.get, reverse=True)[:8], flush=True)

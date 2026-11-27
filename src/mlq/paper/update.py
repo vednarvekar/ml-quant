@@ -26,7 +26,10 @@ def refresh_data(refresh_instruments_days: int = 7) -> dict:
     idx = pl.read_parquet(INSTRUMENTS_FILE).filter(pl.col("segment") == "NSE_INDEX")
     idx_keys = dict(idx.select(["name", "instrument_key"]).iter_rows())
     syms = sorted(Path(f).stem for f in (RAW / "1d").glob("*.parquet"))
-    token, th, end = load_token(), Throttle(1.0), date.today()
+    # Upstox caps: 50/s, 500/min, 2000/30 min. A daily refresh is ~1 request per symbol (~260) plus
+    # ~200 futures requests, so 0.15 s spacing (~400/min) stays under every cap. The 1.0 s default in
+    # history.py is for full-history bulk downloads, which do thousands of requests.
+    token, th, end = load_token(), Throttle(0.15), date.today()
     failed, skipped, streak = [], [], 0
     for sym in syms:
         if sym not in keys:

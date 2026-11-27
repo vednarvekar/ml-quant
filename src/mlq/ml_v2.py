@@ -51,7 +51,7 @@ def rolling_beta(r, rm, n=60):
     return out
 
 
-def build_v2(ctx, p, fo, use_mto=False, use_ev=False):
+def build_v2(ctx, p, fo, use_mto=False, use_ev=False, use_sec=False):
     ms.UNI = UNI
     f, yd_raw, M, O = ms.build(ctx, p)
     T, N = ctx.close.shape
@@ -85,6 +85,14 @@ def build_v2(ctx, p, fo, use_mto=False, use_ev=False):
         from mlq import events
         f.update(events.build(ctx, p))
         f["ev_z_rk"] = ms.rank_pct(f["ev_z"], M)
+    if use_sec:                                            # sector-relative features (v5)
+        from mlq import sectors
+        S, _ = sectors.sector_matrix(ctx)
+        for k in ("ret5", "ret20", "ret60"):
+            f[f"{k}_sec"], smean = sectors.sector_rel(f[k], S, M)
+            if k == "ret20":
+                f["sec_mom20"] = smean - (n50_c / ms.shift(n50_c[:, None], 20)[:, 0] - 1)[:, None]
+        f["vol20_sec"], _ = sectors.sector_rel(f["vol20"], S, M)
     # labels: raw (already demeaned) and market-neutral residual
     y_raw = ms.shift(O, -(HOLD + 1)) / ms.shift(O, -1) - 1
     yn = ms.shift(n50_o[:, None], -(HOLD + 1))[:, 0] / ms.shift(n50_o[:, None], -1)[:, 0] - 1
@@ -113,11 +121,12 @@ def main():
     p = load_prices()
     ctx = make_ctx()
     fo = ff.build(ctx)
-    ver = sys.argv[1] if len(sys.argv) > 1 else "v2"          # v2 | v3 (+delivery) | v4 (+results day)
+    ver = sys.argv[1] if len(sys.argv) > 1 else "v2"   # v2 | v3 (+delivery) | v4 (+results day) | v5 (v3 + sector)
     labels = ("raw", "resid") if "resid" in sys.argv else ("raw",)
     from mlq.backfill import enabled
     prefix = f"ml_{ver}" + ("" if HOLD == 5 else f"_h{HOLD}") + ("_bf" if enabled() else "")
-    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4"), use_ev=ver == "v4")
+    f, y_raw, y_res, M = build_v2(ctx, p, fo, use_mto=ver in ("v3", "v4", "v5"), use_ev=ver == "v4",
+                                 use_sec=ver == "v5")
     names = list(f)
     X = np.stack([f[k] for k in names], axis=-1)
     T, N = ctx.close.shape
